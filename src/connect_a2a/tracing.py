@@ -156,6 +156,14 @@ class TraceConfig:
     scope_name: str = "pipecat-connect-a2a"
     scope_version: str = "0.1.0"
     model: str | None = None
+    #: Longer message contents are cut, so one chatty turn can't blow the frame budget.
+    max_content_chars: int = 8192
+
+
+def _cut(text: str, limit: int) -> str:
+    if limit <= 0 or len(text) <= limit:
+        return text
+    return text[: max(0, limit - 15)] + " ...[truncated]"
 
 
 def _to_json(v: Any) -> str:
@@ -179,7 +187,9 @@ def build_turn_otlp(
     root_id = new_span_id()
 
     root_events = [
-        message_event(role="input", participant="user", content=text, time_ns=t)
+        message_event(
+            role="input", participant="user", content=_cut(text, cfg.max_content_chars), time_ns=t
+        )
         for t, text in record.user_inputs
     ]
     root_attrs: dict[str, Any] = {
@@ -228,7 +238,7 @@ def build_turn_otlp(
                     message_event(
                         role="output",
                         participant="assistant",
-                        content=seg.text,
+                        content=_cut(seg.text, cfg.max_content_chars),
                         time_ns=seg.ended_ns,
                     )
                 ],
@@ -246,7 +256,7 @@ def build_turn_otlp(
             message_event(
                 role="input",
                 participant="assistant",
-                content=_to_json(tool.arguments),
+                content=_cut(_to_json(tool.arguments), cfg.max_content_chars),
                 time_ns=tool.started_ns,
                 type="TOOL_INPUT",
                 extra=tool_attrs,
@@ -254,7 +264,9 @@ def build_turn_otlp(
             message_event(
                 role="output",
                 participant="tool",
-                content=_to_json(tool.error if tool.error else tool.result),
+                content=_cut(
+                    _to_json(tool.error if tool.error else tool.result), cfg.max_content_chars
+                ),
                 time_ns=t_end,
                 type="TOOL_RESULT",
                 extra=tool_attrs,

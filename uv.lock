@@ -1436,8 +1436,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.165.0" },
-    { name = "pipecat-ai", extras = ["cartesia", "deepgram", "openai", "silero"], marker = "extra == 'examples'", specifier = ">=1.17.0" },
-    { name = "pipecat-ai", extras = ["websocket"], specifier = ">=1.17.0" },
+    { name = "pipecat-ai", extras = ["cartesia", "deepgram", "openai", "silero"], marker = "extra == 'examples'", specifier = ">=1.17.0,<2" },
+    { name = "pipecat-ai", extras = ["websocket"], specifier = ">=1.17.0,<2" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "uvicorn", specifier = ">=0.54.0" },
     { name = "websockets", specifier = ">=17.4" },

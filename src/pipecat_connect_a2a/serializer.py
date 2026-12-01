@@ -33,6 +33,7 @@ from pipecat.frames.frames import (
 )
 from pipecat.serializers.base_serializer import FrameSerializer
 from pipecat.utils.time import time_now_iso8601
+from pydantic import Field
 
 from connect_a2a import (
     AgentSession,
@@ -47,6 +48,7 @@ from connect_a2a import (
     builders,
     parse_event,
 )
+from connect_a2a.constants import EVENT_TYPE_KEY, EventType
 from connect_a2a.events import (
     AudioInputEvent,
     DtmfInputCompleteEvent,
@@ -56,7 +58,14 @@ from connect_a2a.events import (
     InterruptionEvent,
     TextInputEvent,
 )
+from connect_a2a.fragments import split_message
 from connect_a2a.tracing import now_ns
+
+
+def _is_trace(frame: dict[str, Any]) -> bool:
+    art = (frame.get("result") or {}).get("artifactUpdate", {}).get("artifact", {})
+    return bool((art.get("metadata") or {}).get(EVENT_TYPE_KEY) == EventType.TRACING_SPAN)
+
 
 SendFn = Callable[[str], Awaitable[None]]
 
@@ -74,10 +83,13 @@ class AmazonConnectA2AFrameSerializer(FrameSerializer):
     class InputParams(FrameSerializer.InputParams):
         """``audio_in/out_sample_rate`` are set from the negotiated session."""
 
-        trace: TraceConfig = TraceConfig()
+        trace: TraceConfig = Field(default_factory=TraceConfig)
         #: Wire rate for the caller's audio and the bot's audio (8000, 16000 or 24000).
         audio_in_sample_rate: int | None = 8000
         audio_out_sample_rate: int | None = 16000
+        #: TRACING_SPAN frames longer than this go out as FRAGMENTs. Connect's real
+        #: frame budget is undocumented; 64 KiB is a conservative guess.
+        max_frame_chars: int = 65536
 
         model_config = {"arbitrary_types_allowed": True}
 
@@ -153,7 +165,15 @@ class AmazonConnectA2AFrameSerializer(FrameSerializer):
     async def _emit(self, frames: list[dict[str, Any]]) -> None:
         async with self._send_lock:
             for f in frames:
-                await self._send(json.dumps(f, separators=(",", ":")))
+                text = json.dumps(f, separators=(",", ":"))
+                if len(text) > self._params.max_frame_chars and _is_trace(f):
+                    # FRAGMENT is allowed for non-streamed frames only, never audio.
+                    for part in split_message(
+                        f, max_payload_chars=self._params.max_frame_chars // 2
+                    ):
+                        await self._send(json.dumps(part, separators=(",", ":")))
+                    continue
+                await self._send(text)
 
     def _otlp(self) -> dict[str, Any]:
         return build_turn_otlp(self.turn, self.trace_context, self._params.trace)

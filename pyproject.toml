@@ -16,7 +16,7 @@ authors = [{ name = "Krish Patel" }]
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.165.0",
-    "pipecat-ai[websocket]>=1.17.0",
+    "pipecat-ai[websocket]>=1.17.0,<2",
     "pydantic>=2.14.4",
     "uvicorn>=0.54.0",
     "websockets>=17.4",
@@ -28,7 +28,7 @@ Issues = "https://github.com/krish1925/pipecat-connect-a2a/issues"
 
 [project.optional-dependencies]
 examples = [
-    "pipecat-ai[cartesia,deepgram,openai,silero]>=1.17.0",
+    "pipecat-ai[cartesia,deepgram,openai,silero]>=1.17.0,<2",
 ]
 
 [build-system]
@@ -48,6 +48,7 @@ module-name = ["connect_a2a", "pipecat_connect_a2a"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+filterwarnings = ["error::DeprecationWarning:pipecat_connect_a2a.*", "error::DeprecationWarning:connect_a2a.*", "error::DeprecationWarning:tests.*"]
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 

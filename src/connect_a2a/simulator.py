@@ -16,6 +16,8 @@ from typing import Any
 import websockets
 
 from connect_a2a.constants import EVENT_TYPE_KEY, EXTENSION_URI
+from connect_a2a.fragments import FragmentAssembler
+from connect_a2a.models import Fragment
 
 CTX = "sim-context-1"
 
@@ -35,6 +37,7 @@ class CallRecord:
     close_code: int | None = None
     finish: dict[str, Any] | None = None
     failed: dict[str, Any] | None = None
+    fragments: int = 0
     init_response: dict[str, Any] | None = None
     response_headers: dict[str, str] = field(default_factory=dict)
 
@@ -48,6 +51,7 @@ class Validator:
         self.open_task: str | None = None
         self.trace_sent_for: set[str] = set()
         self.finished = False
+        self._assembler: FragmentAssembler | None = None
 
     def on_drop(self) -> None:
         """The socket dropped: its open task and artifact are abandoned, not violations."""
@@ -71,8 +75,27 @@ class Validator:
             self._status(res["statusUpdate"])
         elif "message" in res:
             etype = (res["message"].get("metadata") or {}).get(EVENT_TYPE_KEY)
-            if etype == "INTERRUPTION":
+            if etype == "FRAGMENT":
+                self._fragment(res["message"])
+            elif etype == "INTERRUPTION":
                 self.open_audio = None  # interrupted artifact is abandoned, no lastChunk
+
+    def _fragment(self, msg: dict[str, Any]) -> None:
+        if self._assembler is None:
+            self._assembler = FragmentAssembler()
+        frag = Fragment.model_validate(msg["parts"][0]["data"]["fragment"])
+        self.rec.fragments += 1
+        whole = self._assembler.add(frag)
+        if whole is not None:
+            inner = json.loads(whole)
+            etype = (
+                (inner.get("result", {}).get("artifactUpdate", {}).get("artifact", {}))
+                .get("metadata", {})
+                .get(EVENT_TYPE_KEY)
+            )
+            if etype == "AUDIO_RESPONSE_CHUNK":
+                self.bad("fragmented-audio", "audio must never be sent as FRAGMENT")
+            self.check(inner)
 
     def _artifact(self, u: dict[str, Any]) -> None:
         art = u["artifact"]
@@ -92,6 +115,8 @@ class Validator:
                     self.bad("media-type", f"audio chunk mediaType {p.get('mediaType')}")
                 self.rec.audio += base64.b64decode(p["raw"])
         elif etype == "TRACING_SPAN":
+            if u["taskId"] in self.trace_sent_for:
+                self.bad("one-trace-per-task", f"second TRACING_SPAN for {u['taskId']}")
             self.trace_sent_for.add(u["taskId"])
             self._check_spans(art)
 

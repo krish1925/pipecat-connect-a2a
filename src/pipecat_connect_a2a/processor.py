@@ -5,7 +5,6 @@ from pipecat.frames.frames import (
     Frame,
     FunctionCallInProgressFrame,
     FunctionCallResultFrame,
-    LLMTextFrame,
     MetricsFrame,
     OutputTransportMessageFrame,
     TranscriptionFrame,
@@ -43,7 +42,7 @@ class A2ATurnProcessor(FrameProcessor):
             turn.user_stopped_ns = now_ns()
         elif isinstance(frame, TranscriptionFrame):
             turn.add_user_input(frame.text)
-        elif isinstance(frame, (TTSTextFrame, LLMTextFrame)) and isinstance(frame, TTSTextFrame):
+        elif isinstance(frame, TTSTextFrame):
             self._spoken.append(frame.text)
         elif isinstance(frame, FunctionCallInProgressFrame):
             self._tools[frame.tool_call_id] = ToolCall(

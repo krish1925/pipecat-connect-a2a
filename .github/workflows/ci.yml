@@ -12,3 +12,14 @@ jobs:
       - run: make check
       - run: uv run python scripts/eval_mock.py --repeat 2
       - run: uv build
+
+  pipecat-latest:
+    # Early warning for Pipecat API drift; does not block merges.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv pip install -U "pipecat-ai[websocket]<2"
+      - run: uv run pytest -q

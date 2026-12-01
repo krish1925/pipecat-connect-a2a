@@ -1,0 +1,172 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "pipecat-agent"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "pipecat-connect-a2a",
+      "version": "0.1.0"
+     },
+     "spans": [
+      {
+       "traceId": "550e8400e29b41d4a716446655440000",
+       "spanId": "<span>",
+       "name": "invoke_agent billing",
+       "kind": 2,
+       "startTimeUnixNano": "<ns>",
+       "endTimeUnixNano": "<ns>",
+       "attributes": [
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "billing"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "invoke_agent"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gpt-4.1"
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "120"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "12"
+         }
+        },
+        {
+         "key": "aws.connect.usage.total_tokens",
+         "value": {
+          "intValue": "132"
+         }
+        },
+        {
+         "key": "pipecat.turn.interrupted",
+         "value": {
+          "boolValue": false
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       },
+       "parentSpanId": "6ba7b8109dad11d1",
+       "events": [
+        {
+         "name": "aws.connect.span.message",
+         "timeUnixNano": "<ns>",
+         "attributes": [
+          {
+           "key": "aws.connect.span.message.role",
+           "value": {
+            "stringValue": "input"
+           }
+          },
+          {
+           "key": "aws.connect.span.message.type",
+           "value": {
+            "stringValue": "TEXT_MESSAGE"
+           }
+          },
+          {
+           "key": "aws.connect.span.message.participant",
+           "value": {
+            "stringValue": "user"
+           }
+          },
+          {
+           "key": "aws.connect.span.message.content",
+           "value": {
+            "stringValue": "what is my balance"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "traceId": "550e8400e29b41d4a716446655440000",
+       "spanId": "<span>",
+       "parentSpanId": "<span>",
+       "name": "chat gpt-4.1",
+       "kind": 3,
+       "startTimeUnixNano": "<ns>",
+       "endTimeUnixNano": "<ns>",
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gpt-4.1"
+         }
+        }
+       ],
+       "events": [
+        {
+         "name": "aws.connect.span.message",
+         "timeUnixNano": "<ns>",
+         "attributes": [
+          {
+           "key": "aws.connect.span.message.role",
+           "value": {
+            "stringValue": "output"
+           }
+          },
+          {
+           "key": "aws.connect.span.message.type",
+           "value": {
+            "stringValue": "TEXT_MESSAGE"
+           }
+          },
+          {
+           "key": "aws.connect.span.message.participant",
+           "value": {
+            "stringValue": "assistant"
+           }
+          },
+          {
+           "key": "aws.connect.span.message.content",
+           "value": {
+            "stringValue": "Your balance is ten dollars."
+           }
+          }
+         ]
+        }
+       ],
+       "status": {
+        "code": 1
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
