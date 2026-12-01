@@ -85,3 +85,19 @@ def test_connect_a2a_does_not_import_pipecat():
     code = "import sys, connect_a2a, connect_a2a.simulator; print(any(m.startswith('pipecat') for m in sys.modules))"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False"
+
+
+def test_jsonrpc_error_object_is_flagged():
+    assert "jsonrpc-error" in run([{"jsonrpc": "2.0", "id": "1", "error": {"code": -32000}}])
+
+
+def test_frames_after_failed_status_are_flagged():
+    failed = builders.task_failed(
+        task_id="t1",
+        context_id=CTX,
+        error_code=424,
+        error_reason="x",
+        error_category="DEPENDENCY_FAILURE",
+    )
+    assert run([trace(), failed]) == []
+    assert "after-finish" in run([trace(), failed, chunk("a", append=False, last=True, task="t2")])

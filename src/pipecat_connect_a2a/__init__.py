@@ -1,5 +1,6 @@
 """Pipecat integration for Amazon Connect A2A voice."""
 
+from pipecat_connect_a2a.errors import report_fatal_errors
 from pipecat_connect_a2a.handshake import (
     ConnectCall,
     HandshakeError,
@@ -22,4 +23,5 @@ __all__ = [
     "accept_connect_call",
     "accept_connect_session",
     "make_finish_handlers",
+    "report_fatal_errors",
 ]

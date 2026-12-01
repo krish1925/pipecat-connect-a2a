@@ -1,6 +1,9 @@
 """Full Pipecat pipeline (real FastAPIWebsocketTransport + serializer) driven by the simulator."""
 
+import asyncio
+
 import pytest
+from websockets.exceptions import InvalidStatus
 
 from connect_a2a.simulator import ConnectSimulator
 from tests.helpers import KEY, build_app, serve, tone
@@ -141,8 +144,10 @@ async def test_counter_proposed_output_rate_is_honoured() -> None:
 async def test_bad_token_and_missing_extension_header() -> None:
     async with serve(build_app()) as url:
         sim = ConnectSimulator(url, api_key="wrong", realtime=False)
-        with pytest.raises(Exception):  # noqa: B017 - websockets raises a handshake error
+        with pytest.raises(InvalidStatus) as exc:
             await sim.connect()
+    # Connect does not retry 401/403; 5xx would be retried, which is wrong for a bad key.
+    assert exc.value.response.status_code == 401
 
 
 async def test_realtime_caller_audio_flows_to_pipeline() -> None:
@@ -151,4 +156,18 @@ async def test_realtime_caller_audio_flows_to_pipeline() -> None:
         await sim.connect()
         await sim.send_audio(tone(8000, 0.3))
         await sim.close(1000)
+    no_violations(sim)
+
+
+async def test_service_failure_reports_task_failed() -> None:
+    async with serve(build_app()) as url:
+        sim = ConnectSimulator(url, api_key=KEY, realtime=False)
+        await sim.connect()
+        await sim.send_text("crash please")
+        assert await sim.wait_for(lambda r: r.failed is not None, 10)
+        await asyncio.sleep(0.3)
+        await sim.close(1000)
+    assert sim.rec.failed is not None
+    assert sim.rec.failed["errorCategory"] == "DEPENDENCY_FAILURE"
+    assert sim.rec.finish is None
     no_violations(sim)

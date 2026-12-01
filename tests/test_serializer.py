@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 
@@ -100,3 +101,73 @@ async def test_inbound_audio_resampled_and_dtmf_queued():
     assert isinstance(first, InputDTMFFrame) and first.button.value == "1"
     rest = [await ser.deserialize(json.dumps(S.SILENCE)) for _ in range(3)]
     assert [r.button.value for r in rest if isinstance(r, InputDTMFFrame)] == ["2", "3", "4"]
+
+
+def _check(sent: list[dict]) -> CallRecord:
+    rec = CallRecord()
+    v = Validator(rec)
+    for f in sent:
+        v.check(f)
+    return rec
+
+
+async def test_fail_mid_response_closes_audio_traces_and_stops():
+    ser, sent = await make()
+    for _ in range(3):
+        await ser.serialize(audio())
+    await ser.fail("tts down")
+    n = len(sent)
+    await ser.serialize(audio())
+    await ser.serialize(EndFrame())
+    assert len(sent) == n, "nothing may follow a FAILED status"
+    rec = _check(sent)
+    assert rec.violations == []
+    assert rec.failed == {
+        "errorCode": 424,
+        "errorReason": "tts down",
+        "errorCategory": "DEPENDENCY_FAILURE",
+    }
+    assert sent[-1]["result"]["statusUpdate"]["status"]["state"] == "TASK_STATE_FAILED"
+
+
+async def test_fatal_connect_error_stops_all_output():
+    ser, sent = await make()
+    await ser.serialize(audio())
+    err = {
+        "jsonrpc": "2.0",
+        "method": "SendMessage",
+        "id": "e1",
+        "params": {
+            "message": {
+                "messageId": "m-e1",
+                "contextId": S.CTX,
+                "role": "ROLE_USER",
+                "parts": [
+                    {
+                        "data": {
+                            "error": {
+                                "errorCode": 408,
+                                "errorReason": "idle",
+                                "errorCategory": "TIMEOUT",
+                            }
+                        },
+                        "mediaType": "application/json",
+                    }
+                ],
+                "metadata": {"https://docs.aws.amazon.com/connect/a2a/ext/v1/eventType": "ERROR"},
+            }
+        },
+    }
+    errors: list = []
+
+    @ser.event_handler("on_connect_error")
+    async def _e(_s, e):  # type: ignore[no-untyped-def]
+        errors.append(e)
+
+    await ser.deserialize(json.dumps(err))
+    await asyncio.sleep(0.05)  # event handlers run as tasks
+    n = len(sent)
+    await ser.serialize(audio())
+    await ser.serialize(EndFrame())
+    assert len(sent) == n
+    assert errors and errors[0].error_code == 408

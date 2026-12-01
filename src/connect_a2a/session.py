@@ -138,6 +138,45 @@ class AgentSession:
             return self._close_task(otlp)
         return []
 
+    def fail(
+        self,
+        *,
+        error_code: int,
+        error_reason: str,
+        error_category: str,
+        otlp: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """End the whole collaboration with TASK_STATE_FAILED (Connect takes the Error branch).
+
+        Closes open audio and sends the turn's trace first so the failure is still
+        observable. Nothing may be sent afterwards.
+        """
+        if self.finished:
+            return []
+        out = self.end_audio()
+        task = self._task_id or self._ensure_turn()
+        if otlp is not None:
+            out.append(
+                builders.tracing_span(
+                    task_id=task,
+                    context_id=self.context_id,
+                    artifact_id=f"trace-{self._turn}",
+                    otlp=otlp,
+                )
+            )
+        out.append(
+            builders.task_failed(
+                task_id=task,
+                context_id=self.context_id,
+                error_code=error_code,
+                error_reason=error_reason,
+                error_category=error_category,
+            )
+        )
+        self._task_id = None
+        self.finished = True
+        return out
+
     def reset_after_reconnect(self) -> None:
         """Forget the open turn without sending anything.
 

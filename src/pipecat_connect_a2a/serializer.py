@@ -36,6 +36,7 @@ from pipecat.utils.time import time_now_iso8601
 
 from connect_a2a import (
     AgentSession,
+    ErrorCategory,
     FinishType,
     FragmentAssembler,
     ProtocolError,
@@ -114,6 +115,26 @@ class AmazonConnectA2AFrameSerializer(FrameSerializer):
     def request_finish(self, type: FinishType, reason: str | None = None) -> None:
         """Choose how the call ends. Takes effect when the pipeline ends (EndFrame)."""
         self._pending_finish = (type, reason)
+
+    async def fail(
+        self,
+        reason: str,
+        *,
+        code: int = 424,
+        category: ErrorCategory | str = ErrorCategory.DEPENDENCY_FAILURE,
+    ) -> None:
+        """Report a bot-side failure (FAILED status, then nothing); Connect takes Error branch."""
+        if self.session.finished:
+            return
+        self.turn.error = str(category)
+        await self._emit(
+            self.session.fail(
+                error_code=code,
+                error_reason=reason[:500],
+                error_category=str(category),
+                otlp=self._otlp(),
+            )
+        )
 
     def on_resume(self, trace_context: TraceContext | None = None) -> None:
         """Connect reconnected: drop the open turn, keep the conversation."""
@@ -218,6 +239,10 @@ class AmazonConnectA2AFrameSerializer(FrameSerializer):
             logger.warning(
                 f"{self}: Connect error {event.error.error_code}: {event.error.error_reason}"
             )
+            if event.fatal:
+                # Connect closes the connection next; anything we send now is lost or
+                # makes things worse. Stop sending; the close ends the pipeline.
+                self.session.finished = True
             await self._call_event_handler("on_connect_error", event.error)
             return None
         if isinstance(event, InitSessionEvent):

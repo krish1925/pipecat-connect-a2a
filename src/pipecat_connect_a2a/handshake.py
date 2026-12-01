@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import WebSocket
+from fastapi.responses import PlainTextResponse
 from loguru import logger
 
 from connect_a2a import (
@@ -25,6 +26,22 @@ from pipecat_connect_a2a.serializer import AmazonConnectA2AFrameSerializer
 
 class HandshakeError(Exception):
     pass
+
+
+async def _deny(websocket: WebSocket) -> None:
+    """Refuse the upgrade with HTTP 401 (Connect expects 401/403 and does not retry them).
+
+    Falls back to closing before accept, which servers turn into HTTP 403, when
+    the ASGI server lacks the WebSocket denial-response extension.
+    """
+    try:
+        await websocket.send_denial_response(
+            PlainTextResponse(
+                "unauthorized", status_code=401, headers={"WWW-Authenticate": "Bearer"}
+            )
+        )
+    except RuntimeError:
+        await websocket.close(code=CloseCode.POLICY_VIOLATION)
 
 
 @dataclass
@@ -48,7 +65,7 @@ async def _handshake(
         raise ValueError(f"unsupported output rate {counter_propose_output_rate}")
     headers = dict(websocket.headers)
     if not check_bearer(headers, api_key):
-        await websocket.close(code=CloseCode.POLICY_VIOLATION)
+        await _deny(websocket)
         raise HandshakeError("bad or missing bearer token")
 
     await websocket.accept(headers=[(EXTENSIONS_HEADER.lower().encode(), EXTENSION_URI.encode())])

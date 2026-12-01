@@ -48,3 +48,12 @@ Release the number; delete the application, AI agent, secret (7-30 day recovery 
   or 403; those are not retried.
 - Idle timeouts and fatal protocol errors arrive as an `ERROR` message (408 / 400) before Connect
   closes the connection.
+- **Idle timeout.** Connect sends `ERROR 408` and closes if it receives no frames within an
+  undocumented idle window. Normal calls are safe: every turn ends with a status update. Long tool
+  calls (several seconds of bot silence) are the risk. The connector does not send keepalive
+  audio, because filler audio would open a response artifact. Keep tool calls short, or speak a
+  filler line ("one moment") before slow tools.
+- **Failures.** With `report_fatal_errors(worker, serializer)` and
+  `processor_unusable_policy=END`, an unusable STT/LLM/TTS service sends `TASK_STATE_FAILED`
+  (424, `DEPENDENCY_FAILURE`). The contact then leaves through the flow's Error branch, so wire
+  that branch to a queue. A bad API key gets HTTP 401, which Connect does not retry.

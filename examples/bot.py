@@ -18,7 +18,7 @@ from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
 from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.pipeline.pipeline import Pipeline
-from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker, ProcessorUnusablePolicy
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import (
     LLMContextAggregatorPair,
@@ -38,6 +38,7 @@ from pipecat_connect_a2a import (
     SessionRegistry,
     accept_connect_call,
     make_finish_handlers,
+    report_fatal_errors,
 )
 
 registry = SessionRegistry()
@@ -143,8 +144,13 @@ async def a2a(websocket: WebSocket) -> None:
     )
     worker = PipelineWorker(
         pipeline,
+        # A dead STT/LLM/TTS ends the pipeline; report_fatal_errors tells Connect first,
+        # so the contact takes the flow's Error branch instead of sitting in silence.
+        processor_unusable_policy=ProcessorUnusablePolicy.END,
         params=PipelineParams(audio_in_sample_rate=in_rate, audio_out_sample_rate=in_rate),
     )
+
+    report_fatal_errors(worker, serializer)
 
     @transport.event_handler("on_client_disconnected")
     async def _gone(transport: FastAPIWebsocketTransport, ws: WebSocket) -> None:

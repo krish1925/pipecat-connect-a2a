@@ -34,6 +34,7 @@ class CallRecord:
     audio: bytearray = field(default_factory=bytearray)
     close_code: int | None = None
     finish: dict[str, Any] | None = None
+    failed: dict[str, Any] | None = None
     init_response: dict[str, Any] | None = None
     response_headers: dict[str, str] = field(default_factory=dict)
 
@@ -58,7 +59,11 @@ class Validator:
 
     def check(self, frame: dict[str, Any]) -> None:
         if self.finished:
-            self.bad("after-finish", "frame sent after FINISH")
+            self.bad("after-finish", "frame sent after FINISH or FAILED")
+        if "error" in frame or "result" not in frame:
+            # Connect treats any JSON-RPC error object from the agent as a failure.
+            self.bad("jsonrpc-error", f"agent sent a non-result frame: {str(frame)[:120]}")
+            return
         res = frame.get("result") or {}
         if "artifactUpdate" in res:
             self._artifact(res["artifactUpdate"])
@@ -110,6 +115,10 @@ class Validator:
         if etype == "FINISH":
             self.finished = True
             self.rec.finish = msg["parts"][0]["data"]["finish"]
+        state = u["status"].get("state")
+        if state in ("TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_REJECTED"):
+            self.finished = True
+            self.rec.failed = msg["parts"][0]["data"].get("error") if msg.get("parts") else {}
         self.open_task = None
 
 

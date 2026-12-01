@@ -20,7 +20,7 @@ from pipecat.frames.frames import (
     TTSTextFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
-from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker, ProcessorUnusablePolicy
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPIWebsocketTransport
 from pipecat.workers.runner import WorkerRunner
@@ -32,6 +32,7 @@ from pipecat_connect_a2a import (
     HandshakeError,
     SessionRegistry,
     accept_connect_call,
+    report_fatal_errors,
 )
 
 KEY = "test-key"
@@ -80,6 +81,11 @@ class ScriptedBot(FrameProcessor):
                 await self._say("Transferring you now.", 0.4)
                 self.ser.request_finish(FinishType.ESCALATE, "caller asked for a human")
                 await self.push_frame(EndWorkerFrame())
+            elif "crash" in text:
+                await self._say("Let me check.", 1.0)
+                await self.push_error(
+                    "tts provider rejected credentials", force_treat_as_permanent=True
+                )
             elif "bye" in text:
                 await self._say("Goodbye.", 0.4)
                 await self.push_frame(EndWorkerFrame())
@@ -132,11 +138,14 @@ def build_app(
         pipeline = Pipeline([transport.input(), bot, A2ATurnProcessor(ser), transport.output()])
         worker = PipelineWorker(
             pipeline,
+            processor_unusable_policy=ProcessorUnusablePolicy.END,
             params=PipelineParams(
                 audio_in_sample_rate=ser.audio_in_sample_rate or 8000,
                 audio_out_sample_rate=TTS_RATE,
             ),
         )
+
+        report_fatal_errors(worker, ser)
 
         @transport.event_handler("on_client_disconnected")
         async def _gone(_t: object, _ws: object) -> None:
