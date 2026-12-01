@@ -133,5 +133,7 @@ for the account and Region, so this is the step that settles access.
   idle-timeout length, or whether the input rate can be counter-proposed.
 - Trace attribute coverage follows the docs' samples; check Connect's informational `ERROR` events on first calls.
 
+How a call works, step by step: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
+
 Protocol reference: [AWS A2A developer guide](https://docs.aws.amazon.com/connect/latest/devguide/a2a-developer-guide.html),
 [sample events](https://docs.aws.amazon.com/connect/latest/devguide/a2a-sample-events.html).

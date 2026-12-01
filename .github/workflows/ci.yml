@@ -23,3 +23,22 @@ jobs:
       - run: uv sync
       - run: uv pip install -U "pipecat-ai[websocket]<2"
       - run: uv run pytest -q
+
+  wheel:
+    # The built wheel must install and import in a clean environment.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv build
+      - run: |
+          uv venv /tmp/clean
+          uv pip install --python /tmp/clean/bin/python dist/*.whl
+          /tmp/clean/bin/python -c "import connect_a2a, pipecat_connect_a2a; print('ok')"
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t pipecat-amazon-connect:ci .
+      - run: docker run --rm pipecat-amazon-connect:ci python -c "import examples.bot"
