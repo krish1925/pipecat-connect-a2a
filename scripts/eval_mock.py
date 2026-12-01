@@ -20,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from loguru import logger  # noqa: E402
 from tests.helpers import KEY, build_app, serve  # noqa: E402
 
-from connect_a2a.simulator import ConnectSimulator  # noqa: E402
+from connect_a2a.simulator import ConnectSimulator, Violation  # noqa: E402
+from pipecat_connect_a2a import SessionRegistry  # noqa: E402
 
 logger.remove()
 
@@ -37,8 +38,20 @@ def first_audio_latency_ms(sim: ConnectSimulator, text: str) -> float | None:
     return None
 
 
+_RUN = 0
+
+
 async def scenario(name: str, url: str, in_rate: int, out_rate: int) -> dict:
-    sim = ConnectSimulator(url, api_key=KEY, in_rate=in_rate, out_rate=out_rate, realtime=False)
+    global _RUN
+    _RUN += 1
+    sim = ConnectSimulator(
+        url,
+        api_key=KEY,
+        in_rate=in_rate,
+        out_rate=out_rate,
+        realtime=False,
+        context_id=f"eval-{_RUN}",
+    )
     await sim.connect()
     latency = None
     if name == "single_turn":
@@ -64,6 +77,17 @@ async def scenario(name: str, url: str, in_rate: int, out_rate: int) -> dict:
     elif name == "escalation":
         await sim.send_text("get me a human")
         await sim.wait_finish()
+    elif name == "reconnect":
+        await sim.send_text("hello")
+        await sim.wait_for(lambda r: any("statusUpdate" in f.get("result", {}) for f in r.frames))
+        await sim.drop()
+        await sim.reconnect()
+        await sim.send_text("ok bye")
+        await sim.wait_finish()
+        if sim.rec.finish is None:
+            sim.rec.violations.append(
+                Violation("reconnect", "call did not continue after reconnect")
+            )
     elif name == "complete":
         await sim.send_text("ok bye")
         await sim.wait_finish()
@@ -80,10 +104,18 @@ async def scenario(name: str, url: str, in_rate: int, out_rate: int) -> dict:
 
 
 async def main(repeat: int) -> int:
-    names = ["single_turn", "barge_in", "dtmf", "silence_then_speech", "escalation", "complete"]
+    names = [
+        "single_turn",
+        "barge_in",
+        "dtmf",
+        "silence_then_speech",
+        "escalation",
+        "complete",
+        "reconnect",
+    ]
     rates = [(8000, 8000), (8000, 16000), (16000, 24000), (24000, 24000)]
     results = []
-    async with serve(build_app()) as url:
+    async with serve(build_app(registry=SessionRegistry())) as url:
         for n in names:
             for i_r, o_r in rates:
                 for _ in range(repeat):

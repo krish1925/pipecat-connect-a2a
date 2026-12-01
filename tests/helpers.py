@@ -30,7 +30,8 @@ from pipecat_connect_a2a import (
     A2ATurnProcessor,
     AmazonConnectA2AFrameSerializer,
     HandshakeError,
-    accept_connect_session,
+    SessionRegistry,
+    accept_connect_call,
 )
 
 KEY = "test-key"
@@ -92,20 +93,32 @@ class ScriptedBot(FrameProcessor):
 
 
 def build_app(
-    *, counter_propose: int | None = None, events: list[ScriptedBot] | None = None
+    *,
+    counter_propose: int | None = None,
+    events: list[ScriptedBot] | None = None,
+    registry: SessionRegistry | None = None,
+    resume_timeout_secs: float = 3.0,
 ) -> FastAPI:
     app = FastAPI()
 
     @app.websocket("/a2a")
     async def a2a(websocket: WebSocket) -> None:
         try:
-            ser, init = await accept_connect_session(
-                websocket, api_key=KEY, counter_propose_output_rate=counter_propose
+            call = await accept_connect_call(
+                websocket,
+                api_key=KEY,
+                registry=registry,
+                counter_propose_output_rate=counter_propose,
+                resume_timeout_secs=resume_timeout_secs,
             )
         except HandshakeError:
             return
+        if call.resumed:
+            await call.wait_released()
+            return
+        ser = call.serializer
         transport = FastAPIWebsocketTransport(
-            websocket=websocket,
+            websocket=call.websocket,  # type: ignore[arg-type]
             params=FastAPIWebsocketParams(
                 audio_in_enabled=True,
                 audio_out_enabled=True,
@@ -129,7 +142,12 @@ def build_app(
         async def _gone(_t: object, _ws: object) -> None:
             await worker.cancel()
 
-        await WorkerRunner(handle_sigint=False).run(worker)
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        try:
+            await runner.run()
+        finally:
+            await call.close()
 
     return app
 

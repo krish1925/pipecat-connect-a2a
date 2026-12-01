@@ -138,6 +138,17 @@ class AgentSession:
             return self._close_task(otlp)
         return []
 
+    def reset_after_reconnect(self) -> None:
+        """Forget the open turn without sending anything.
+
+        After a reconnect the old socket's task and artifact are gone on Connect's
+        side; the next audio opens a new task (task ids keep counting up).
+        """
+        self._held = None
+        self._artifact_id = None
+        self._task_id = None
+        self._trace_sent = False
+
     # -- finish --
     def finish(
         self, type: FinishType, reason: str | None, otlp: dict[str, Any] | None = None

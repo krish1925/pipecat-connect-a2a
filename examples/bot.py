@@ -9,6 +9,8 @@ wss:// URL (ending in /a2a) as the A2A_SERVER application's AccessUrl.
 """
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket
 from loguru import logger
@@ -33,11 +35,23 @@ from pipecat_connect_a2a import (
     A2ATurnProcessor,
     AmazonConnectA2AFrameSerializer,
     HandshakeError,
-    accept_connect_session,
+    SessionRegistry,
+    accept_connect_call,
     make_finish_handlers,
 )
 
-app = FastAPI()
+registry = SessionRegistry()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    yield
+    # Shutting down (e.g. SIGTERM on deploy): close live calls with 1012 so Connect
+    # reconnects instead of failing the contact.
+    await registry.close_all()
+
+
+app = FastAPI(lifespan=lifespan)
 
 SYSTEM_PROMPT = (
     "You are a phone agent for Example Co. Keep answers to one or two short sentences. "
@@ -49,9 +63,10 @@ SYSTEM_PROMPT = (
 @app.websocket("/a2a")
 async def a2a(websocket: WebSocket) -> None:
     try:
-        serializer, init = await accept_connect_session(
+        call = await accept_connect_call(
             websocket,
             api_key=os.environ["A2A_API_KEY"],
+            registry=registry,
             params=AmazonConnectA2AFrameSerializer.InputParams(
                 trace=TraceConfig(agent_name="pipecat-bot", model="gpt-4.1")
             ),
@@ -59,6 +74,10 @@ async def a2a(websocket: WebSocket) -> None:
     except HandshakeError as e:
         logger.warning(f"rejected connection: {e}")
         return
+    if call.resumed:  # Connect reconnected; the running pipeline picks up this socket
+        await call.wait_released()
+        return
+    serializer, init = call.serializer, call.init
     in_rate = serializer.audio_in_sample_rate or 8000
     logger.info(
         f"call {serializer.context_id}: caller {in_rate} Hz, bot {serializer.audio_out_sample_rate} Hz"
@@ -131,4 +150,9 @@ async def a2a(websocket: WebSocket) -> None:
     async def _gone(transport: FastAPIWebsocketTransport, ws: WebSocket) -> None:
         await worker.cancel()
 
-    await WorkerRunner(handle_sigint=False).run(worker)
+    runner = WorkerRunner(handle_sigint=False)
+    await runner.add_workers(worker)
+    try:
+        await runner.run()
+    finally:
+        await call.close()

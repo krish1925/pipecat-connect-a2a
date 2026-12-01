@@ -48,6 +48,11 @@ class Validator:
         self.trace_sent_for: set[str] = set()
         self.finished = False
 
+    def on_drop(self) -> None:
+        """The socket dropped: its open task and artifact are abandoned, not violations."""
+        self.open_audio = None
+        self.open_task = None
+
     def bad(self, rule: str, detail: str) -> None:
         self.rec.violations.append(Violation(rule, detail))
 
@@ -108,7 +113,7 @@ class Validator:
         self.open_task = None
 
 
-def _msg(id_: str, parts: list[dict[str, Any]], event: str | None) -> str:
+def _msg(id_: str, parts: list[dict[str, Any]], event: str | None, ctx: str = CTX) -> str:
     return json.dumps(
         {
             "jsonrpc": "2.0",
@@ -117,7 +122,7 @@ def _msg(id_: str, parts: list[dict[str, Any]], event: str | None) -> str:
             "params": {
                 "message": {
                     "messageId": f"m-{id_}",
-                    "contextId": CTX,
+                    "contextId": ctx,
                     "role": "ROLE_USER",
                     "parts": parts,
                     "metadata": {EVENT_TYPE_KEY: event} if event else {},
@@ -149,7 +154,9 @@ class ConnectSimulator:
         chunk_ms: int = 20,
         realtime: bool = True,
         traceparent: str = "00-550e8400e29b41d4a716446655440000-6ba7b8109dad11d1-01",
+        context_id: str = CTX,
     ) -> None:
+        self.context_id = context_id
         self.url, self.api_key = url, api_key
         self.in_rate, self.out_rate, self.chunk_ms = in_rate, out_rate, chunk_ms
         self.realtime = realtime
@@ -160,6 +167,10 @@ class ConnectSimulator:
         self._n = 0
         self._reader: asyncio.Task[None] | None = None
         self.sent_at: dict[str, float] = {}
+        self.reconnects = 0
+
+    def _m(self, id_: str, parts: list[dict[str, Any]], event: str | None) -> str:
+        return _msg(id_, parts, event, self.context_id)
 
     def _id(self) -> str:
         self._n += 1
@@ -186,7 +197,7 @@ class ConnectSimulator:
             }
 
         await self._ws.send(
-            _msg(
+            self._m(
                 "1",
                 [
                     _data(
@@ -207,13 +218,29 @@ class ConnectSimulator:
         )
         resp = json.loads(await asyncio.wait_for(self._ws.recv(), 10))
         self.rec.frames.append(resp)
+        self.rec.times.append(time.monotonic())
         self.rec.init_response = resp
         if resp.get("id") != "1":
             self._v.bad("echo-request-id", f"INIT_SESSION_RESPONSE id {resp.get('id')!r} != '1'")
         await self._ws.send(
-            _msg("cs-1", [_data("channelState", {"state": "READY"})], "CHANNEL_STATE")
+            self._m("cs-1", [_data("channelState", {"state": "READY"})], "CHANNEL_STATE")
         )
         self._reader = asyncio.create_task(self._read())
+
+    async def drop(self, code: int | None = None) -> None:
+        """Lose the connection. ``None`` aborts with no close frame (Connect sees 1006)."""
+        if code is None:
+            self._ws.transport.abort()
+        else:
+            await self._ws.close(code=code)
+        if self._reader:
+            await asyncio.wait([self._reader], timeout=2)
+        self._v.on_drop()
+
+    async def reconnect(self) -> None:
+        """What Connect does after a drop: new socket, INIT_SESSION with the same contextId, READY."""
+        self.reconnects += 1
+        await self.connect()
 
     async def _read(self) -> None:
         try:
@@ -230,20 +257,22 @@ class ConnectSimulator:
         step = self.in_rate * 2 * self.chunk_ms // 1000
         for i in range(0, len(pcm), step):
             b64 = base64.b64encode(pcm[i : i + step]).decode()
-            await self._ws.send(_msg(self._id(), [{"raw": b64, "mediaType": "audio/lpcm"}], None))
+            await self._ws.send(
+                self._m(self._id(), [{"raw": b64, "mediaType": "audio/lpcm"}], None)
+            )
             if self.realtime:
                 await asyncio.sleep(self.chunk_ms / 1000)
 
     async def send_text(self, text: str) -> None:
         self.sent_at[text] = time.monotonic()
-        await self._ws.send(_msg(self._id(), [{"text": text, "mediaType": "text/plain"}], None))
+        await self._ws.send(self._m(self._id(), [{"text": text, "mediaType": "text/plain"}], None))
 
     async def send_silence(self, secs: float) -> None:
         await self.send_audio(b"\x00\x00" * int(self.in_rate * secs))
 
     async def barge_in(self) -> None:
         await self._ws.send(
-            _msg(
+            self._m(
                 self._id(),
                 [_data("interruption", {"type": "USER_AUDIO_INPUT", "reason": "user_speech"})],
                 "INTERRUPTION",
@@ -252,7 +281,7 @@ class ConnectSimulator:
 
     async def dtmf(self, digits: str, reason: str = "END_CHARACTER") -> None:
         await self._ws.send(
-            _msg(
+            self._m(
                 self._id(),
                 [_data("dtmfInputComplete", {"inputString": digits, "terminationReason": reason})],
                 "DTMF_INPUT_COMPLETE",

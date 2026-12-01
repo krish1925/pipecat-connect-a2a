@@ -115,6 +115,15 @@ class AmazonConnectA2AFrameSerializer(FrameSerializer):
         """Choose how the call ends. Takes effect when the pipeline ends (EndFrame)."""
         self._pending_finish = (type, reason)
 
+    def on_resume(self, trace_context: TraceContext | None = None) -> None:
+        """Connect reconnected: drop the open turn, keep the conversation."""
+        self.session.reset_after_reconnect()
+        if trace_context is not None:
+            self.trace_context = trace_context
+        self._remote_interruption = False
+        self._fragments = FragmentAssembler()
+        self.new_turn()
+
     def new_turn(self) -> TurnRecord:
         self.turn = TurnRecord()
         return self.turn
