@@ -113,7 +113,8 @@ class Validator:
             for p in art["parts"]:
                 if p.get("mediaType") != "audio/lpcm":
                     self.bad("media-type", f"audio chunk mediaType {p.get('mediaType')}")
-                self.rec.audio += base64.b64decode(p["raw"])
+                if isinstance(p.get("raw"), str):  # captures may have audio stripped
+                    self.rec.audio += base64.b64decode(p["raw"])
         elif etype == "TRACING_SPAN":
             if u["taskId"] in self.trace_sent_for:
                 self.bad("one-trace-per-task", f"second TRACING_SPAN for {u['taskId']}")

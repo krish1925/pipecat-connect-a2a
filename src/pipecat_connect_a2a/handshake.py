@@ -17,6 +17,7 @@ from connect_a2a import (
     check_bearer,
     parse_event,
 )
+from connect_a2a.capture import CaptureWriter
 from connect_a2a.constants import EXTENSION_URI, EXTENSIONS_HEADER, SUPPORTED_SAMPLE_RATES
 from connect_a2a.events import ChannelStateEvent, InitSessionEvent
 from connect_a2a.models import InitSession
@@ -59,6 +60,7 @@ async def _handshake(
     counter_propose_output_rate: int | None,
     timeout_secs: float,
     registry: SessionRegistry | None = None,
+    capture: CaptureWriter | None = None,
 ) -> _Handshake:
     """Auth, INIT_SESSION, INIT_SESSION_RESPONSE, READY. Raises HandshakeError."""
     if counter_propose_output_rate not in (None, *SUPPORTED_SAMPLE_RATES):
@@ -72,7 +74,10 @@ async def _handshake(
     trace_ctx = TraceContext.from_headers(headers.get("traceparent"), headers.get("tracestate"))
 
     async def recv() -> Any:
-        return parse_event(await asyncio.wait_for(websocket.receive_text(), timeout_secs))
+        raw = await asyncio.wait_for(websocket.receive_text(), timeout_secs)
+        if capture is not None:
+            capture.record("in", raw)
+        return parse_event(raw)
 
     try:
         first = await recv()
@@ -94,13 +99,12 @@ async def _handshake(
             if out_cfg
             else init.audio_input_configuration.sample_rate_hertz
         )
-        await websocket.send_text(
-            json.dumps(
-                builders.init_session_response(
-                    first.request_id, context_id, output_sample_rate=counter
-                )
-            )
+        reply = json.dumps(
+            builders.init_session_response(first.request_id, context_id, output_sample_rate=counter)
         )
+        if capture is not None:
+            capture.record("out", reply)
+        await websocket.send_text(reply)
         while True:
             ev = await recv()
             if isinstance(ev, ChannelStateEvent) and ev.ready:
@@ -142,6 +146,7 @@ async def accept_connect_session(
     params: AmazonConnectA2AFrameSerializer.InputParams | None = None,
     counter_propose_output_rate: int | None = None,
     timeout_secs: float = 10.0,
+    capture: CaptureWriter | None = None,
 ) -> tuple[AmazonConnectA2AFrameSerializer, InitSession]:
     """Authenticate the upgrade, run the handshake and return a ready serializer.
 
@@ -156,8 +161,11 @@ async def accept_connect_session(
         api_key=api_key,
         counter_propose_output_rate=counter_propose_output_rate,
         timeout_secs=timeout_secs,
+        capture=capture,
     )
-    return _serializer(hs, websocket.send_text, params), hs.event.init
+    ser = _serializer(hs, websocket.send_text, params)
+    ser.capture = capture
+    return ser, hs.event.init
 
 
 @dataclass
@@ -205,12 +213,18 @@ async def accept_connect_call(
     counter_propose_output_rate: int | None = None,
     timeout_secs: float = 10.0,
     resume_timeout_secs: float = 10.0,
+    capture: CaptureWriter | None = None,
 ) -> ConnectCall:
     """Like :func:`accept_connect_session`, plus Connect's one voice reconnect.
 
     With a ``registry``, an INIT_SESSION for a ``contextId`` that is still live
     reattaches this socket to the running call and returns it with
     ``resumed=True``. Without one, every connection is a new call.
+
+    Pass ``capture`` (a :class:`~connect_a2a.capture.CaptureWriter`) to record
+    every frame, handshake included. On a reconnect the resumed call keeps
+    writing to its original capture; this connection's handshake goes to the
+    ``capture`` passed here.
     """
     hs = await _handshake(
         websocket,
@@ -218,6 +232,7 @@ async def accept_connect_call(
         counter_propose_output_rate=counter_propose_output_rate,
         timeout_secs=timeout_secs,
         registry=registry,
+        capture=capture,
     )
     live: ConnectCall | None = registry.get(hs.context_id) if registry else None
     if live is not None:
@@ -242,8 +257,10 @@ async def accept_connect_call(
         max_reconnects=1 if registry is not None else 0,
         resume_timeout_secs=resume_timeout_secs,
     )
+    ser = _serializer(hs, proxy.send_text, params)
+    ser.capture = capture
     call = ConnectCall(
-        serializer=_serializer(hs, proxy.send_text, params),
+        serializer=ser,
         init=hs.event.init,
         websocket=proxy,
         counter_rate=counter_propose_output_rate,

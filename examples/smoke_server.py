@@ -5,6 +5,7 @@ READY, plays a 3-second tone, sends one trace, then FINISH COMPLETE.
 No Pipecat needed.
 
     A2A_API_KEY=... uv run uvicorn examples.smoke_server:app --port 8765
+    # frames are also saved to captures/smoke-<time>.jsonl (A2A_RECORD_DIR to change)
     cloudflared tunnel --url http://localhost:8765
 """
 
@@ -13,6 +14,8 @@ import json
 import math
 import os
 import struct
+import time
+from pathlib import Path
 
 from fastapi import FastAPI, WebSocket
 from loguru import logger
@@ -28,6 +31,7 @@ from connect_a2a import (
     check_bearer,
     parse_event,
 )
+from connect_a2a.capture import CaptureWriter
 from connect_a2a.constants import EXTENSION_URI, EXTENSIONS_HEADER
 from connect_a2a.events import ChannelStateEvent, InitSessionEvent
 
@@ -51,11 +55,25 @@ async def a2a(ws: WebSocket) -> None:
         await ws.close(code=1008)
         return
     await ws.accept(headers=[(EXTENSIONS_HEADER.lower().encode(), EXTENSION_URI.encode())])
+    cap = CaptureWriter(
+        Path(os.environ.get("A2A_RECORD_DIR", "captures"))
+        / f"smoke-{time.strftime('%Y%m%d-%H%M%S')}.jsonl",
+        headers=dict(ws.headers),
+    )
+    logger.info(f"recording frames to {cap.path}")
+    try:
+        await _serve(ws, cap)
+    finally:
+        cap.close()
+
+
+async def _serve(ws: WebSocket, cap: CaptureWriter) -> None:
     ctx = TraceContext.from_headers(ws.headers.get("traceparent"), ws.headers.get("tracestate"))
     session: AgentSession | None = None
     rate = 16000
     greeted = False
     async for raw in ws.iter_text():
+        cap.record("in", raw)
         logger.info(f"<- {raw[:600]}")
         ev = parse_event(raw)
         if isinstance(ev, InitSessionEvent):
@@ -66,9 +84,9 @@ async def a2a(ws: WebSocket) -> None:
                 ev.context_id or "ctx",
                 supported_finish_types=[str(t) for t in ev.init.supported_finish_types],
             )
-            await ws.send_text(
-                json.dumps(builders.init_session_response(ev.request_id, session.context_id))
-            )
+            reply = json.dumps(builders.init_session_response(ev.request_id, session.context_id))
+            cap.record("out", reply)
+            await ws.send_text(reply)
         elif isinstance(ev, ChannelStateEvent) and ev.ready and session and not greeted:
             greeted = True
             session.ready = True
@@ -85,5 +103,6 @@ async def a2a(ws: WebSocket) -> None:
             frames += session.finish(FinishType.COMPLETE, "smoke test done", otlp)
             for f in frames:
                 logger.info(f"-> {json.dumps(f)[:200]}")
+                cap.record("out", f)
                 await ws.send_text(json.dumps(f))
                 await asyncio.sleep(0.02)

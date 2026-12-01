@@ -9,7 +9,8 @@ from connect_a2a.simulator import ConnectSimulator
 
 
 @pytest.fixture
-async def server():
+async def server(monkeypatch, tmp_path):
+    monkeypatch.setenv("A2A_RECORD_DIR", str(tmp_path))
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]

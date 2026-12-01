@@ -3,14 +3,17 @@
     export A2A_API_KEY=...        # the secret stored in Secrets Manager
     export DEEPGRAM_API_KEY=... OPENAI_API_KEY=... CARTESIA_API_KEY=...
     uv run uvicorn examples.bot:app --port 8765
+    # optional: A2A_RECORD_DIR=captures/ saves every frame of every call as JSONL
 
 Expose it with `cloudflared tunnel --url http://localhost:8765` and register the
 wss:// URL (ending in /a2a) as the A2A_SERVER application's AccessUrl.
 """
 
 import os
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, WebSocket
 from loguru import logger
@@ -31,6 +34,7 @@ from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPI
 from pipecat.workers.runner import WorkerRunner
 
 from connect_a2a import TraceConfig
+from connect_a2a.capture import CaptureWriter
 from pipecat_connect_a2a import (
     A2ATurnProcessor,
     AmazonConnectA2AFrameSerializer,
@@ -42,6 +46,14 @@ from pipecat_connect_a2a import (
 )
 
 registry = SessionRegistry()
+RECORD_DIR = os.environ.get("A2A_RECORD_DIR")  # set to save every call's frames as JSONL
+
+
+def new_capture(websocket: WebSocket) -> CaptureWriter | None:
+    if not RECORD_DIR:
+        return None
+    name = time.strftime("%Y%m%d-%H%M%S") + f"-{id(websocket) % 10000:04d}.jsonl"
+    return CaptureWriter(Path(RECORD_DIR) / name, headers=dict(websocket.headers))
 
 
 @asynccontextmanager
@@ -68,6 +80,7 @@ async def a2a(websocket: WebSocket) -> None:
             websocket,
             api_key=os.environ["A2A_API_KEY"],
             registry=registry,
+            capture=new_capture(websocket),
             params=AmazonConnectA2AFrameSerializer.InputParams(
                 trace=TraceConfig(agent_name="pipecat-bot", model="gpt-4.1")
             ),
@@ -162,3 +175,5 @@ async def a2a(websocket: WebSocket) -> None:
         await runner.run()
     finally:
         await call.close()
+        if call.serializer.capture:
+            call.serializer.capture.close()

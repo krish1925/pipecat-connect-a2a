@@ -6,6 +6,7 @@ import socket
 import struct
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, WebSocket
@@ -26,6 +27,7 @@ from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPI
 from pipecat.workers.runner import WorkerRunner
 
 from connect_a2a import FinishType
+from connect_a2a.capture import CaptureWriter
 from pipecat_connect_a2a import (
     A2ATurnProcessor,
     AmazonConnectA2AFrameSerializer,
@@ -104,6 +106,7 @@ def build_app(
     events: list[ScriptedBot] | None = None,
     registry: SessionRegistry | None = None,
     resume_timeout_secs: float = 3.0,
+    capture_dir: Path | None = None,
 ) -> FastAPI:
     app = FastAPI()
 
@@ -116,6 +119,11 @@ def build_app(
                 registry=registry,
                 counter_propose_output_rate=counter_propose,
                 resume_timeout_secs=resume_timeout_secs,
+                capture=(
+                    CaptureWriter(capture_dir / f"call-{id(websocket)}.jsonl")
+                    if capture_dir
+                    else None
+                ),
             )
         except HandshakeError:
             return
@@ -157,6 +165,8 @@ def build_app(
             await runner.run()
         finally:
             await call.close()
+            if ser.capture:
+                ser.capture.close()
 
     return app
 

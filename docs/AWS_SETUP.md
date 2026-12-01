@@ -57,3 +57,16 @@ Release the number; delete the application, AI agent, secret (7-30 day recovery 
   `processor_unusable_policy=END`, an unusable STT/LLM/TTS service sends `TASK_STATE_FAILED`
   (424, `DEPENDENCY_FAILURE`). The contact then leaves through the flow's Error branch, so wire
   that branch to a queue. A bad API key gets HTTP 401, which Connect does not retry.
+
+## Recording your first calls
+
+Every test call should become a regression test:
+
+1. The smoke server always records to `captures/` (gitignored). For the full bot, set
+   `A2A_RECORD_DIR=captures`. Caller and bot audio are replaced by length and hash; the
+   Authorization header is never written.
+2. Scrub identifiers: `uv run python scripts/scrub_capture.py captures/<file>.jsonl tests/fixtures/captures/<name>.jsonl`.
+   It replaces account ids, contact and instance ids, phone numbers, emails and bearer
+   tokens. Read the output before committing it.
+3. `make test` then replays it: every frame from Connect must parse to a known event, and every
+   frame we sent must pass the simulator's validator.

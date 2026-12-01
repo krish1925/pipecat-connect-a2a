@@ -48,6 +48,7 @@ from connect_a2a import (
     builders,
     parse_event,
 )
+from connect_a2a.capture import CaptureWriter
 from connect_a2a.constants import EVENT_TYPE_KEY, EventType
 from connect_a2a.events import (
     AudioInputEvent,
@@ -116,6 +117,8 @@ class AmazonConnectA2AFrameSerializer(FrameSerializer):
         self._remote_interruption = False
         self._pending_frames: deque[Frame] = deque()
         self._pending_finish: tuple[FinishType, str | None] = (FinishType.COMPLETE, None)
+        #: Set a :class:`connect_a2a.capture.CaptureWriter` to record every frame.
+        self.capture: CaptureWriter | None = None
         for name in ("on_dtmf", "on_silence", "on_connect_error", "on_reinit"):
             self._register_event_handler(name)
 
@@ -171,9 +174,14 @@ class AmazonConnectA2AFrameSerializer(FrameSerializer):
                     for part in split_message(
                         f, max_payload_chars=self._params.max_frame_chars // 2
                     ):
-                        await self._send(json.dumps(part, separators=(",", ":")))
+                        await self._out(json.dumps(part, separators=(",", ":")))
                     continue
-                await self._send(text)
+                await self._out(text)
+
+    async def _out(self, text: str) -> None:
+        if self.capture is not None:
+            self.capture.record("out", text)
+        await self._send(text)
 
     def _otlp(self) -> dict[str, Any]:
         return build_turn_otlp(self.turn, self.trace_context, self._params.trace)
@@ -210,6 +218,8 @@ class AmazonConnectA2AFrameSerializer(FrameSerializer):
 
     # -- inbound --
     async def deserialize(self, data: str | bytes) -> Frame | None:
+        if self.capture is not None:
+            self.capture.record("in", data)
         try:
             event = parse_event(data)
         except ProtocolError as e:
