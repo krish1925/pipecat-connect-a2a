@@ -3,7 +3,7 @@ name: publish
 # Publishes to PyPI when a GitHub release is published.
 # Uses PyPI trusted publishing (OIDC): no API token secret needed.
 # One-time setup on pypi.org -> your project -> Publishing: add a trusted publisher
-#   owner=krish1925, repo=pipecat-connect-a2a, workflow=publish.yml, environment=pypi
+#   project=pipecat-amazon-connect, owner=krish1925, repo=pipecat-connect-a2a, workflow=publish.yml, environment=pypi
 on:
   release:
     types: [published]
